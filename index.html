@@ -70,13 +70,13 @@ label{display:block;font-size:12px;color:#59616c;margin:9px 0 5px}input[type=num
    <select id="paper"><option value="letter">US Letter · 8.5 × 11 in</option><option value="a4">A4 · 210 × 297 mm</option><option value="a0">A0 · 841 × 1189 mm</option></select>
    <p class="muted">This first prototype prints the current canvas on the selected paper size. Choose 100% / Actual size in the print dialog. Automatic tiling is a future feature.</p>
   </div>
-  <div class="section"><h3>Quick tips</h3><p class="muted">• Line: click start and end points.<br>• Rectangle: click opposite corners.<br>• Select: move an object or change a line's exact length.<br>• Measure: click two points to add a dimension.<br>• Ctrl+Z undoes the last action.</p></div>
+  <div class="section"><h3>Quick tips</h3><p class="muted">• Line: click start and end points.<br>• Rectangle: click opposite corners.<br>• Select: drag a line to move it; drag either blue endpoint handle to reshape it. Hold Space and drag to pan; use the mouse wheel or +/- to zoom.<br>• Measure: click two points to add a dimension.<br>• Ctrl+Z undoes the last action.</p></div>
  </aside>
 </main>
 <script>
 (()=>{
 const svg=document.getElementById('board'),objects=document.getElementById('objects'),preview=document.getElementById('preview'),rulers=document.getElementById('rulers'),NS='http://www.w3.org/2000/svg',SCALE=10;
-let tool='select',start=null,selected=null,items=[],history=[],zoom=1,drag=null;
+let tool='select',start=null,selected=null,items=[],history=[],zoom=1,drag=null,spaceDown=false,view={x:0,y:0,w:1200,h:800};
 const $=id=>document.getElementById(id);
 function el(tag,attrs={}){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
 function point(evt){const p=svg.createSVGPoint();p.x=evt.clientX;p.y=evt.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());return{x:q.x,y:q.y}}
@@ -97,8 +97,8 @@ function render(){
   }else if(o.type==='rectangle')g.append(el('rect',{x:Math.min(o.a.x,o.b.x),y:Math.min(o.a.y,o.b.y),width:Math.abs(o.b.x-o.a.x),height:Math.abs(o.b.y-o.a.y),fill:'none',stroke:'#263746','stroke-width':2.4}));
   else if(o.type==='point')g.append(el('circle',{cx:o.a.x,cy:o.a.y,r:4,fill:'#2878d0',stroke:'white','stroke-width':1}));
   else if(o.type==='text'){const t=el('text',{x:o.a.x,y:o.a.y,fill:'#263746','font-size':16});t.textContent=o.text;g.append(t)}
-  if(i===selected){const bx=o.b?.x??o.a.x,by=o.b?.y??o.a.y;g.append(el('rect',{x:Math.min(o.a.x,bx)-6,y:Math.min(o.a.y,by)-6,width:Math.abs(bx-o.a.x)+12,height:Math.abs(by-o.a.y)+12,fill:'none',stroke:'#2878d0','stroke-dasharray':'4 3','stroke-width':1.2}))}
-  g.addEventListener('pointerdown',e=>{if(tool==='select'){e.stopPropagation();select(i);const p=point(e);drag={index:i,last:p};svg.setPointerCapture(e.pointerId)}});
+  if(i===selected){const bx=o.b?.x??o.a.x,by=o.b?.y??o.a.y;g.append(el('rect',{x:Math.min(o.a.x,bx)-6,y:Math.min(o.a.y,by)-6,width:Math.abs(bx-o.a.x)+12,height:Math.abs(by-o.a.y)+12,fill:'none',stroke:'#2878d0','stroke-dasharray':'4 3','stroke-width':1.2}));if(o.type==='line'){[['a',o.a],['b',o.b]].forEach(([end,p])=>g.append(el('circle',{cx:p.x,cy:p.y,r:7,fill:'#fff',stroke:'#2878d0','stroke-width':2,'data-handle':end,cursor:'grab'})))}}
+  g.addEventListener('pointerdown',e=>{if(tool==='select'){e.stopPropagation();const p=point(e),handle=e.target.getAttribute('data-handle');if(selected!==i)select(i);if(handle&&items[i].type==='line'){save();drag={kind:'endpoint',index:i,endpoint:handle};}else{save();drag={kind:'move',index:i,last:p};}svg.setPointerCapture(e.pointerId)}});
   objects.append(g);
  });updateSelection();
 }
@@ -112,17 +112,17 @@ function drawRulers(){rulers.innerHTML='';rulers.append(el('rect',{x:0,y:0,width
  for(let inch=0;inch<=78;inch++){const y=20+inch*SCALE;if(y>800)break;rulers.append(el('line',{x1:20,y1:y,x2:inch%5===0?9:15,y2:y,stroke:'#687482','stroke-width':.8}));if(inch%5===0){const t=el('text',{x:7,y:y-2,fill:'#65717e','font-size':9,'text-anchor':'middle',transform:'rotate(-90 7 '+(y-2)+')'});t.textContent=inch;rulers.append(t)}}}
 function setTool(t){tool=t;document.querySelectorAll('.tool').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));svg.style.cursor=t==='select'?'default':'crosshair';start=null;preview.innerHTML='';$('status').textContent='Tool: '+t+' · Click on the canvas'}
 document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
-svg.addEventListener('pointerdown',e=>{if(drag||e.target.closest('[data-id]'))return;const p=snap(point(e));
+svg.addEventListener('pointerdown',e=>{if(e.button===1||e.button===2||spaceDown){e.preventDefault();drag={kind:'pan',clientX:e.clientX,clientY:e.clientY,view:{...view}};svg.setPointerCapture(e.pointerId);return}if(drag||e.target.closest('[data-id]'))return;const p=snap(point(e));
  if(tool==='select'){selected=null;render();return}if(tool==='point'){save();items.push({type:'point',a:p});render();return}
  if(tool==='text'){const text=prompt('Enter pattern label:','Pattern piece');if(text){save();items.push({type:'text',a:p,text});render()}return}
  if(!start){start=p;preview.innerHTML='';$('status').textContent='Click the second point to finish'}else{const end=p;save();items.push({type:tool==='dimension'?'dimension':tool,a:start,b:end});start=null;preview.innerHTML='';render();$('status').textContent='Added '+tool+' · '+fmt(dist(items.at(-1).a,items.at(-1).b))+' in'}
 });
-svg.addEventListener('pointermove',e=>{const p=snap(point(e));if(drag){const o=items[drag.index],dx=p.x-drag.last.x,dy=p.y-drag.last.y;o.a.x+=dx;o.a.y+=dy;if(o.b){o.b.x+=dx;o.b.y+=dy}drag.last=p;render();return}
+svg.addEventListener('pointermove',e=>{const p=snap(point(e));if(drag){if(drag.kind==='pan'){const rect=svg.getBoundingClientRect(),sx=view.w/rect.width,sy=view.h/rect.height;view.x=drag.view.x-(e.clientX-drag.clientX)*sx;view.y=drag.view.y-(e.clientY-drag.clientY)*sy;applyView();return}const o=items[drag.index];if(drag.kind==='endpoint'){o[drag.endpoint]=p;}else{const dx=p.x-drag.last.x,dy=p.y-drag.last.y;o.a.x+=dx;o.a.y+=dy;if(o.b){o.b.x+=dx;o.b.y+=dy}drag.last=p;}render();return}
  if(start){preview.innerHTML='';const shape=tool==='rectangle'?el('rect',{x:Math.min(start.x,p.x),y:Math.min(start.y,p.y),width:Math.abs(p.x-start.x),height:Math.abs(p.y-start.y),fill:'none',stroke:'#2878d0','stroke-dasharray':'5 4','stroke-width':2}):el('line',{x1:start.x,y1:start.y,x2:p.x,y2:p.y,stroke:'#2878d0','stroke-dasharray':'5 4','stroke-width':2});preview.append(shape)}
  const raw=point(e);$('status').textContent='X: '+fmt(raw.x/SCALE)+' in · Y: '+fmt(raw.y/SCALE)+' in';
 });
-svg.addEventListener('pointerup',()=>{if(drag){drag=null;save()}});
-document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z')$('undoBtn').click();if(e.key==='Escape'){start=null;preview.innerHTML=''}});
+svg.addEventListener('pointerup',()=>{if(drag){drag=null}});svg.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){spaceDown=true;svg.style.cursor='grab';e.preventDefault()}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z')$('undoBtn').click();if(e.key==='Escape'){start=null;preview.innerHTML=''}});document.addEventListener('keyup',e=>{if(e.code==='Space'){spaceDown=false;svg.style.cursor=tool==='select'?'default':'crosshair'}});
 $('applyLength').onclick=()=>{const o=items[selected],v=Number($('lengthInput').value);if(!o?.b||!(v>0))return;save();const dx=o.b.x-o.a.x,dy=o.b.y-o.a.y,l=Math.hypot(dx,dy)||1;o.b={x:o.a.x+dx/l*v*SCALE,y:o.a.y+dy/l*v*SCALE};render()};
 $('deleteSelected').onclick=()=>{if(selected===null)return;save();items.splice(selected,1);selected=null;render()};
 $('undoBtn').onclick=()=>{if(!history.length){toast('Nothing to undo');return}items=JSON.parse(history.pop());selected=null;render()};
@@ -134,7 +134,7 @@ $('zoomIn').onclick=()=>setZoom(zoom*1.2);$('zoomOut').onclick=()=>setZoom(zoom/
 function setZoom(z){zoom=Math.max(.4,Math.min(3,z));svg.style.transform='scale('+zoom+')';svg.style.transformOrigin='top left';$('zoomLabel').textContent=Math.round(zoom*100)+'%'}
 $('printBtn').onclick=()=>{const paper=$('paper').value,size=paper==='letter'?'letter':paper==='a4'?'A4':'A0',style=document.createElement('style');style.textContent='@media print{@page{size:'+size+';margin:.25in}#board{width:100%!important;height:auto!important}}';document.head.append(style);window.print();setTimeout(()=>style.remove(),1000)};
 $('exportSvg').onclick=()=>{const clone=svg.cloneNode(true);clone.setAttribute('xmlns',NS);clone.setAttribute('width','1200');clone.setAttribute('height','800');const blob=new Blob([new XMLSerializer().serializeToString(clone)],{type:'image/svg+xml'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='easydraft-pattern.svg';a.click();URL.revokeObjectURL(a.href)};
-drawRulers();render();
+drawRulers();render();applyView();
 })();
 </script>
 </body>
